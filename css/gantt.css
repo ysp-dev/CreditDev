@@ -34,7 +34,7 @@
     transform: translateZ(0);
     -webkit-overflow-scrolling: touch;
 }
-.gantt-content { min-width: 1720px; position: relative; padding-right: 80px; }
+.gantt-content { min-width: 1400px; position: relative; padding-right: 80px; }
 
 .timeline-header {
     display: grid;
@@ -55,8 +55,12 @@
 .week-tick { position: absolute; top: 0; bottom: 0; width: 1px; background: #CCCCCC; }
 .week-tick.mid { background: #BBBBBB; }
 
-.gantt-row { display: grid; grid-template-columns: var(--sidebar-width) 1fr; align-items: center; padding: 3px 0; border-bottom: 1px solid #EEEEEE; }
+.gantt-row { display: grid; grid-template-columns: var(--sidebar-width) 1fr; align-items: center; padding: 2px 0; border-bottom: 1px solid #EEEEEE; }
 .project-info { padding-left: 10px; padding-right: 20px; }
+/* 간트 행: 팀 태그와 프로젝트명을 한 줄에 — 행 높이를 줄여 한 화면에 더 많은 프로젝트를 보이게 한다 */
+.gantt-row .project-info { display: grid; grid-template-columns: 86px 1fr; column-gap: 6px; align-items: center; min-width: 0; }
+.gantt-row .project-meta { grid-column: 2; }
+.gantt-row .project-name { margin-bottom: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 /* KB 팔레트 팀 사이드바 컬러 */
 .gantt-row[data-team="여신심사팀"]    .project-info { border-left: 3px solid #F46600; padding-left: 8px; }
 .gantt-row[data-team="여신업무팀"]    .project-info { border-left: 3px solid #FD9C26; padding-left: 8px; }
@@ -71,22 +75,22 @@
 [data-theme="dark"] .gantt-row[data-team="외환팀"]        .project-info { border-left-color: #6699FF; }
 [data-theme="dark"] .gantt-row[data-team="PPR팀"]         .project-info { border-left-color: #A78BFA; }
 .team-tag { font-size: 10px; font-weight: bold; padding: 1px 5px; border-radius: 4px; display: inline-block; margin-bottom: 2px; }
-.gantt-row .team-tag { font-size: 11.7px; padding: 1px 4px; }
-.project-name { font-size: 1.3rem; font-weight: 900; color: #222222; margin-bottom: 4px; line-height: 1.3; letter-spacing: -0.02em; }
-.project-meta { font-size: 0.936rem; color: #888888; font-weight: 400; display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; }
+.gantt-row .team-tag { font-size: 10px; padding: 1px 4px; margin-bottom: 0; justify-self: stretch; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* 고정 폭 칸 — 팀명 길이와 무관하게 프로젝트명·담당자 줄 시작 위치를 맞춘다 */
+.project-name { font-size: 1.1rem; font-weight: 900; color: #222222; margin-bottom: 2px; line-height: 1.25; letter-spacing: -0.02em; }
+.project-meta { font-size: 0.85rem; color: #888888; font-weight: 400; display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; }
 .project-meta-sep { color: #CCCCCC; font-weight: 400; }
 .project-meta .mm-val { color: #666666; font-weight: 700; }
 .project-meta .budget-val { color: #F46600; font-weight: 700; }
 .project-meta .pm-val { color: #666666; font-weight: 700; }
 
-.bar-area { display: grid; grid-template-columns: repeat(12, 1fr); position: relative; height: 38px; border-left: 1px solid rgba(170,170,170,0.3); overflow: visible; }
+.bar-area { display: grid; grid-template-columns: repeat(12, 1fr); position: relative; height: 26px; border-left: 1px solid rgba(170,170,170,0.3); overflow: visible; }
 .grid-line { border-right: 1px solid rgba(170,170,170,0.28); height: 100%; position: relative; z-index: 0; }
 
 .phase-bar {
     position: absolute;
     top: 2px; bottom: 2px;
     display: flex; align-items: center; justify-content: center;
-    color: var(--chart-text); font-size: 0.9rem; font-weight: 800;
+    color: var(--chart-text); font-size: 0.8rem; font-weight: 800;
     overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
     padding: 0 14px 0 18px; transition: background-color 0.3s, filter 0.3s, opacity 0.3s; cursor: pointer;
     z-index: 5;
@@ -127,7 +131,7 @@
     filter: drop-shadow(0 0 3px rgba(255,85,85,0.7));
 }
 .today-dot {
-    position: absolute; top: 18px; left: 50%; transform: translateX(-50%) translateZ(0);
+    position: absolute; top: 9px; left: 50%; transform: translateX(-50%) translateZ(0);
     width: 9px; height: 9px;
     background: #ff5555; border-radius: 50%;
     border: 2px solid white;
@@ -173,21 +177,21 @@
 .gantt-row:nth-child(even) .open-col { background: #F8F8F8; }
 
 /* 편안하게 뷰 */
-.gantt-comfortable .gantt-row { padding: 7px 0; }
-.gantt-comfortable .bar-area { height: 40px; }
+.gantt-comfortable .gantt-row { padding: 5px 0; }
+.gantt-comfortable .bar-area { height: 32px; }
 .gantt-comfortable .phase-bar { top: 4px; bottom: 4px; }
-.gantt-comfortable .project-name { font-size: 1.17rem; }
-.gantt-comfortable .today-dot { top: 17px; width: 9px; height: 9px; }
+.gantt-comfortable .project-name { font-size: 1.2rem; }
+.gantt-comfortable .today-dot { top: 12px; width: 9px; height: 9px; }
 
 /* 촘촘하게 뷰 */
 .gantt-compact .gantt-row { padding: 1px 0; }
 .gantt-compact .project-meta { display: none; }
 .gantt-compact .team-tag { display: none; }
-.gantt-compact .project-name { font-size: 1.014rem; margin-bottom: 0; }
-.gantt-compact .bar-area { height: 24px; }
+.gantt-compact .project-name { font-size: 1rem; margin-bottom: 0; }
+.gantt-compact .bar-area { height: 20px; }
 .gantt-compact .phase-bar { top: 1px; bottom: 1px; font-size: 0.72rem; }
 .gantt-compact .open-col .milestone { font-size: 8px; padding: 2px 4px; }
-.gantt-compact .today-dot { top: 10px; width: 7px; height: 7px; }
+.gantt-compact .today-dot { top: 7px; width: 7px; height: 7px; }
 
 /* 밀도 컨트롤 버튼 그룹 */
 .density-group { display: flex; gap: 1px; border-radius: var(--r-sm); overflow: hidden; border: 1.5px solid #DDDDDD; }

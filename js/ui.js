@@ -790,3 +790,47 @@ function toggleTheme() {
 (function() {
     _applyTheme(localStorage.getItem('si-theme') || 'dark');
 })();
+
+// ── 화면 켜짐 유지 (서버 PC 전용) ─────────────────────
+// Wake Lock은 https/localhost에서만 동작하므로 서버 PC(localhost) 접속일 때만 버튼을 보인다.
+// 탭이 가려지면 브라우저가 자동 해제하므로 다시 보일 때 재요청한다.
+// 보안 정책(그룹 정책·보안 프로그램)으로 강제된 화면 잠금은 막지 못한다.
+let _wakeLock = null;
+const _WAKE_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+
+function _wakeWanted() {
+    try { return localStorage.getItem('si-wake-lock') !== 'off'; } catch(e) { return true; }
+}
+
+function _renderWakeBtn() {
+    const lbl = document.getElementById('wake-toggle-label');
+    if (lbl) lbl.innerText = _wakeLock ? '화면 켜짐 유지: 켜짐' : '화면 켜짐 유지: 꺼짐';
+}
+
+async function _acquireWakeLock() {
+    if (_wakeLock || !_wakeWanted() || document.visibilityState !== 'visible') return;
+    try {
+        _wakeLock = await navigator.wakeLock.request('screen');
+        _wakeLock.addEventListener('release', () => { _wakeLock = null; _renderWakeBtn(); });
+    } catch(e) {
+        console.warn('[WakeLock] 요청 실패:', e);
+    }
+    _renderWakeBtn();
+}
+
+async function toggleWakeLock() {
+    const on = !_wakeWanted();
+    try { localStorage.setItem('si-wake-lock', on ? 'on' : 'off'); } catch(e) {}
+    if (on) await _acquireWakeLock();
+    else if (_wakeLock) await _wakeLock.release();
+    _renderWakeBtn();
+}
+
+(function() {
+    if (!('wakeLock' in navigator) || !_WAKE_HOSTS.includes(location.hostname)) return;
+    const btn = document.getElementById('wake-toggle-btn');
+    if (btn) btn.style.display = '';
+    document.addEventListener('visibilitychange', _acquireWakeLock);
+    _renderWakeBtn();
+    _acquireWakeLock();
+})();

@@ -90,6 +90,8 @@
     border-color: #94a3b8;
 }
 .req .date-wrap input { border-color: #94a3b8; }
+/* 1920x1080 기준 — 대부분 크기가 rem이라 기준 폰트만 줄이면 전체 글자가 함께 줄어든다 (기본 16px) */
+html { font-size: 13px; }
 body {
     font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "맑은 고딕", "Noto Sans KR", "Segoe UI", Arial, dotum, gulim, sans-serif;
     background-color: var(--bg-color);
