@@ -342,7 +342,7 @@ function editProject(id) {
     if (!p) return;
     if (typeof isProjectLocked === 'function' && isProjectLocked(id)) {
         const info = _lockedProjects.get(id);
-        showMsg(`'${info?.userName || '다른 사용자'}'이(가) 편집 중입니다.`, 'warn');
+        showMsg(`${info?.userName || '다른 사용자'}에서 편집 중입니다.`, 'warn');
         return;
     }
     AppState.editingProjectId = id;

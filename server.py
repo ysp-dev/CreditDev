@@ -434,7 +434,8 @@ def on_lock(data):
     lock = {
         'projId': data['projId'],
         'sessionId': str(data.get('sessionId', ''))[:64],
-        'userName': str(data.get('userName', '') or '이름 없는 사용자')[:20],
+        # 편집자 표시는 접속 IP — 클라이언트가 보낸 이름은 쓰지 않는다. 서버 PC 자신은 '서버 PC'로 표시
+        'userName': '서버 PC' if request.remote_addr in _LOCAL_ADDRS else request.remote_addr,
         'socketId': request.sid,
     }
     with _LOCKS_LOCK:

@@ -804,7 +804,7 @@ function _wakeWanted() {
 
 function _renderWakeBtn() {
     const lbl = document.getElementById('wake-toggle-label');
-    if (lbl) lbl.innerText = _wakeLock ? '화면 켜짐 유지: 켜짐' : '화면 켜짐 유지: 꺼짐';
+    if (lbl) lbl.innerText = _wakeLock ? 'SCREEN ON' : 'SCREEN OFF';
 }
 
 async function _acquireWakeLock() {

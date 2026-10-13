@@ -39,7 +39,7 @@ function _initSocket() {
         // 다른 사용자가 먼저 잠근 프로젝트 — 저장 시 충돌 검사로 데이터는 보호되므로 안내만 한다.
         _socket.on('lock_denied', ({ projId, userName }) => {
             if (projId !== AppState.editingProjectId) return;
-            showMsg(`'${userName}'님이 먼저 편집을 시작했습니다. 저장하면 충돌할 수 있습니다.`, 'warn');
+            showMsg(`${userName}에서 먼저 편집을 시작했습니다. 저장하면 충돌할 수 있습니다.`, 'warn');
         });
 
         // 다른 사용자가 저장한 데이터를 즉시 반영
@@ -135,23 +135,11 @@ function isProjectLocked(projId) {
     return _lockedProjects.has(projId);
 }
 
-// 편집 잠금에 표시할 내 이름 — 처음 편집할 때 한 번 묻고 브라우저에 기억한다.
-function _myUserName() {
-    let name = '';
-    try { name = localStorage.getItem('si-user-name') || ''; } catch(e) {}
-    if (!name) {
-        name = (prompt('편집 중 다른 사용자에게 표시할 이름을 입력하세요.') || '').trim().slice(0, 20);
-        if (name) try { localStorage.setItem('si-user-name', name); } catch(e) {}
-    }
-    return name || '이름 없는 사용자';
-}
-
 function lockProject(projId) {
     if (!_socket?.connected) return;
     _socket.emit('lock_project', {
         projId,
         sessionId: _mySessionId,
-        userName:  _myUserName(),
     });
 }
 
