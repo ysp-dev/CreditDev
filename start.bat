@@ -50,13 +50,6 @@ if not defined PYTHON_EXE if defined BASE_PYTHON (
         exit /b 1
     )
     set "PYTHON_EXE=%CD%\venv\Scripts\python.exe"
-    echo Installing required packages...
-    "%PYTHON_EXE%" -m pip install flask flask-socketio eventlet
-    if errorlevel 1 (
-        echo Failed to install required packages.
-        pause
-        exit /b 1
-    )
 )
 
 if not defined PYTHON_EXE (
@@ -64,6 +57,23 @@ if not defined PYTHON_EXE (
     echo Install Python from https://www.python.org/downloads/windows/
     echo Check "Add python.exe to PATH" during installation.
     echo Then run start.bat again.
+    pause
+    exit /b 1
+)
+
+"%PYTHON_EXE%" -c "import flask_socketio, simple_websocket" >nul 2>nul
+if errorlevel 1 (
+    echo Installing required packages from wheels folder...
+    "%PYTHON_EXE%" -m pip install --no-index --find-links "%CD%\wheels" -r "%CD%\requirements.txt"
+    if errorlevel 1 (
+        echo Offline install failed. Trying online install...
+        "%PYTHON_EXE%" -m pip install -r "%CD%\requirements.txt"
+    )
+)
+"%PYTHON_EXE%" -c "import flask_socketio, simple_websocket" >nul 2>nul
+if errorlevel 1 (
+    echo Failed to install required packages.
+    echo Use 64-bit Python 3.10 - 3.14, or delete the venv folder and run again.
     pause
     exit /b 1
 )

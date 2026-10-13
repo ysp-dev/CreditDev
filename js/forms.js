@@ -346,7 +346,7 @@ function editProject(id) {
         return;
     }
     AppState.editingProjectId = id;
-    if (typeof lockProject === 'function') lockProject(id, '나');
+    if (typeof lockProject === 'function') lockProject(id);
     switchView('admin', true);
     resetForm(true);
 

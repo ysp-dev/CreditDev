@@ -20,11 +20,26 @@ function _initSocket() {
         return;
     }
     try {
-        _socket = io({ reconnectionDelay: 2000, reconnectionAttempts: 10 });
+        // 재연결은 무제한 — 서버 재시작/PC 절전 후에도 새로고침 없이 복구된다.
+        _socket = io({ reconnectionDelay: 2000, reconnectionDelayMax: 10000 });
 
-        _socket.on('connect', () => {
-            // socketId를 lock 정보에 포함시켜 disconnect 시 서버가 자동 해제할 수 있게 함
-            _socket._mySocketId = _socket.id;
+        let _wasDisconnected = false;
+        _socket.on('disconnect', () => { _wasDisconnected = true; });
+        _socket.on('connect', async () => {
+            if (!_wasDisconnected) return;
+            _wasDisconnected = false;
+            // 끊긴 동안 서버가 내 잠금을 풀었으므로 다시 잡는다.
+            if (AppState.editingProjectId != null) lockProject(AppState.editingProjectId);
+            // 끊긴 동안 놓친 변경을 다시 받는다. (편집 중이면 입력 보호를 위해 건너뜀)
+            if (AppState.currentScreen === 'admin' && (AppState.formDirty || AppState.editingProjectId)) return;
+            AppState.projects = await loadFromStorage();
+            renderDashboard();
+        });
+
+        // 다른 사용자가 먼저 잠근 프로젝트 — 저장 시 충돌 검사로 데이터는 보호되므로 안내만 한다.
+        _socket.on('lock_denied', ({ projId, userName }) => {
+            if (projId !== AppState.editingProjectId) return;
+            showMsg(`'${userName}'님이 먼저 편집을 시작했습니다. 저장하면 충돌할 수 있습니다.`, 'warn');
         });
 
         // 다른 사용자가 저장한 데이터를 즉시 반영
@@ -33,6 +48,7 @@ function _initSocket() {
             if (year === null || year === undefined) {
                 if (etag) AppState.dataVersion = etag;
                 AppState.projects = [];
+                _setServerBase([]);
                 renderDashboard();
                 showMsg('관리자가 전체 데이터를 초기화했습니다.');
                 return;
@@ -40,10 +56,13 @@ function _initSocket() {
             if (year !== AppState.currentYear) return; // 다른 연도는 무시
             if (!Array.isArray(projects)) return;
             // 어드민 편집 중에는 AppState를 덮어쓰지 않음 (편집 내용 유실 방지)
+            // 서버 기준 상태(_serverBase)도 같이 두어야 내 저장이 남의 최신본을 옛 내용으로 덮지 않는다.
             if (AppState.currentScreen === 'admin' && (AppState.formDirty || AppState.editingProjectId)) return;
             if (etag) AppState.dataVersion = etag;
-            if (JSON.stringify(projects) === JSON.stringify(AppState.projects)) return;
-            AppState.projects = projects;
+            const fresh = _normalizeProjectList(projects);
+            _setServerBase(fresh);
+            if (JSON.stringify(fresh) === JSON.stringify(AppState.projects)) return;
+            AppState.projects = fresh;
             renderDashboard();
             showMsg('다른 사용자가 데이터를 업데이트했습니다.');
         });
@@ -116,13 +135,23 @@ function isProjectLocked(projId) {
     return _lockedProjects.has(projId);
 }
 
-function lockProject(projId, userName) {
+// 편집 잠금에 표시할 내 이름 — 처음 편집할 때 한 번 묻고 브라우저에 기억한다.
+function _myUserName() {
+    let name = '';
+    try { name = localStorage.getItem('si-user-name') || ''; } catch(e) {}
+    if (!name) {
+        name = (prompt('편집 중 다른 사용자에게 표시할 이름을 입력하세요.') || '').trim().slice(0, 20);
+        if (name) try { localStorage.setItem('si-user-name', name); } catch(e) {}
+    }
+    return name || '이름 없는 사용자';
+}
+
+function lockProject(projId) {
     if (!_socket?.connected) return;
     _socket.emit('lock_project', {
         projId,
         sessionId: _mySessionId,
-        socketId:  _socket.id,
-        userName:  userName || '다른 사용자',
+        userName:  _myUserName(),
     });
 }
 

@@ -1,6 +1,3 @@
-import eventlet
-eventlet.monkey_patch()
-
 import os
 import re
 import glob
@@ -103,14 +100,16 @@ app = Flask(__name__)
 # CORS: 환경변수 DASHBOARD_CORS_ORIGINS 로 제어 (기본 같은 출처)
 _cors_env = os.environ.get('DASHBOARD_CORS_ORIGINS', '').strip()
 _cors = [o.strip() for o in _cors_env.split(',') if o.strip()] if _cors_env else None
-socketio = SocketIO(app, cors_allowed_origins=_cors, async_mode='eventlet')
+# threading 모드: 순수 파이썬 패키지만 쓰므로 Windows/Python 버전을 타지 않는다. 10명 내외 동시 사용에 충분하다.
+socketio = SocketIO(app, cors_allowed_origins=_cors, async_mode='threading')
+logging.getLogger('werkzeug').setLevel(logging.WARNING)  # 요청마다 찍히는 접근 로그 생략
 
 # 쓰기 보호:
 # - localhost 요청은 허용
 # - 원격 쓰기는 DASHBOARD_API_SECRET 설정 + X-Api-Key 헤더가 맞을 때만 허용
 API_SECRET = os.environ.get('DASHBOARD_API_SECRET', '')
 if not API_SECRET:
-    logging.warning('DASHBOARD_API_SECRET 미설정 — 원격 쓰기는 차단되고 localhost 쓰기만 허용됩니다.')
+    logging.warning('DASHBOARD_API_SECRET 미설정 — 사내망 모든 PC에서 등록/수정이 허용됩니다. (전체 삭제는 서버 PC에서만 가능)')
 
 
 def _check_write_access():
@@ -143,9 +142,11 @@ ALL_FILE    = os.path.join(DATA_DIR, 'projects_all.json')
 LEGACY_FILE = os.path.join(DATA_DIR, 'projects.json')
 BACKUP_DIR  = os.path.join(DATA_DIR, 'backups')
 BACKUP_KEEP = 30  # 최근 30일 보관
+PRE_OP_KEEP = 50  # 위험 작업 직전 백업 최근 50개 보관
 
 _DATA_LOCK = threading.RLock()
 _locks = {}
+_LOCKS_LOCK = threading.Lock()  # 요청이 여러 스레드에서 동시에 처리되므로 _locks 접근을 보호
 
 # ── 로컬호스트 여부 판별 ─────────────────────────────
 _LOCAL_ADDRS = {'127.0.0.1', '::1', 'localhost'}
@@ -169,7 +170,30 @@ def _do_backup():
             pass
     logging.info('[백업] 완료: %s', dst)
 
+
+def _backup_before(reason: str):
+    """전체 삭제·덮어쓰기·삭제 직전 상태를 보관한다. 일일 백업과 별도 보관 개수를 쓴다."""
+    if not os.path.exists(ALL_FILE):
+        return
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    stamp = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+    dst = os.path.join(BACKUP_DIR, f'pre_{stamp}_{reason}.json')
+    shutil.copy2(ALL_FILE, dst)
+    for old in sorted(glob.glob(os.path.join(BACKUP_DIR, 'pre_*.json')))[:-PRE_OP_KEEP]:
+        try:
+            os.remove(old)
+        except Exception:
+            pass
+    logging.info('[백업] 작업 전 백업: %s', dst)
+
+
 def _backup_loop():
+    # 21시에 PC가 꺼져 있어 오늘 백업을 놓쳤으면 기동 시 바로 만든다.
+    if not os.path.exists(os.path.join(BACKUP_DIR, f'backup_{datetime.now():%Y%m%d}.json')):
+        try:
+            _do_backup()
+        except Exception as e:
+            logging.error('[백업] 실패: %s', e)
     while True:
         now = datetime.now()
         next_run = now.replace(hour=21, minute=0, second=0, microsecond=0)
@@ -257,12 +281,15 @@ def save_all_data(data: list):
 
 @app.route('/api/projects', methods=['DELETE'])
 def delete_all_projects():
-    err = _check_write_access()
-    if err: return err
-    err = _check_precondition()
-    if err: return err
-    save_all_data([])
-    etag = _etag_for_file()
+    # 사내망 누구나 접속하므로 전체 삭제는 서버 PC에서만 허용한다.
+    if not _is_localhost():
+        return jsonify({'error': '전체 삭제는 서버 PC에서만 할 수 있습니다.'}), 403
+    with _DATA_LOCK:
+        err = _check_precondition()
+        if err: return err
+        _backup_before('delete_all')
+        save_all_data([])
+        etag = _etag_for_file()
     socketio.emit('projects_updated', {'year': None, 'projects': [], 'from_localhost': True, 'etag': etag})
     resp = jsonify({'ok': True})
     resp.headers['ETag'] = etag
@@ -271,9 +298,11 @@ def delete_all_projects():
 
 @app.route('/api/projects/<int:year>', methods=['GET'])
 def get_projects(year):
-    all_projects = load_all_data()
+    with _DATA_LOCK:  # 데이터와 ETag를 같은 시점으로 맞춘다
+        all_projects = load_all_data()
+        etag = _etag_for_file()
     resp = jsonify([p for p in all_projects if is_relevant_for_year(p, year)])
-    resp.headers['ETag'] = _etag_for_file()
+    resp.headers['ETag'] = etag
     return resp
 
 
@@ -281,10 +310,8 @@ def get_projects(year):
 def put_projects(year):
     err = _check_write_access()
     if err: return err
-    err = _check_precondition()
-    if err: return err
 
-    body = request.get_json()
+    body = request.get_json(silent=True)
     # 구버전 클라이언트(배열 직접 전송) 호환 유지
     if isinstance(body, list):
         new_projects = body
@@ -293,7 +320,9 @@ def put_projects(year):
         replace_year = False
     elif isinstance(body, dict):
         new_projects = body.get('projects', [])
-        deleted_ids = set(body.get('deleted_ids', []))
+        raw_deleted = body.get('deleted_ids', [])
+        deleted_ids = {d for d in raw_deleted if isinstance(d, (int, float)) and not isinstance(d, bool)} \
+            if isinstance(raw_deleted, list) else set()
         action_label = str(body.get('action_label', ''))[:100]
         replace_year = bool(body.get('replace_year', False))
     else:
@@ -322,22 +351,47 @@ def put_projects(year):
         }), 400
     new_projects = valid
 
+    # 검사와 저장을 한 잠금 안에서 처리해야 동시 저장끼리 끼어들지 못한다.
     with _DATA_LOCK:
         # 전체 데이터를 ID 맵으로 로드
         merged = {p['id']: p for p in load_all_data()}
 
         if replace_year:
+            # 연도 전체 덮어쓰기(가져오기)는 전체 버전(ETag)으로 충돌을 검사한다.
+            err = _check_precondition()
+            if err: return err
+            _backup_before(f'replace_{year}')
             # 현재 연도 범위 덮어쓰기: 다른 연도 전용 프로젝트는 보존한다.
             for pid, project in list(merged.items()):
                 if is_relevant_for_year(project, year):
                     merged.pop(pid, None)
         else:
+            # 일반 저장은 프로젝트별 rev로 충돌을 검사한다.
+            # 클라이언트는 마지막으로 받은 rev를 보내고, 그 사이 다른 사람이 저장했으면 거부한다.
+            conflicts = []
+            for p in new_projects:
+                stored = merged.get(p['id'])
+                sent_rev = p.get('rev', 0)
+                if stored is None:
+                    if sent_rev:  # 받았던 프로젝트인데 그 사이 다른 사용자가 삭제함
+                        conflicts.append({'id': p['id'], 'name': p.get('name', ''), 'reason': 'deleted'})
+                elif stored.get('rev', 0) != sent_rev:
+                    conflicts.append({'id': p['id'], 'name': stored.get('name', ''), 'reason': 'modified'})
+            if conflicts:
+                return jsonify({
+                    'error': '다른 사용자가 먼저 수정한 프로젝트가 있어 저장하지 않았습니다.',
+                    'conflicts': conflicts[:10],
+                }), 409
+            if deleted_ids & merged.keys():
+                _backup_before('delete')
             # 명시적으로 삭제 요청된 ID 제거
             for did in deleted_ids:
                 merged.pop(did, None)
 
-        # 클라이언트가 보낸 프로젝트로 갱신/추가
+        # 클라이언트가 보낸 프로젝트로 갱신/추가 — rev는 서버가 매긴다.
         for p in new_projects:
+            prev = merged.get(p['id'])
+            p['rev'] = (prev.get('rev', 0) if prev else 0) + 1
             merged[p['id']] = p
 
         save_all_data(list(merged.values()))
@@ -356,14 +410,15 @@ def put_projects(year):
     if not from_lh:
         logging.info('[Socket] admin_notify 전송: %s', action_label)
         socketio.emit('admin_notify', {'action_label': action_label}, to='admin')
-    resp = jsonify({'ok': True, 'warnings': warnings[:10]})
+    resp = jsonify({'ok': True, 'warnings': warnings[:10], 'projects': merged_year})
     resp.headers['ETag'] = etag
     return resp
 
 
 @socketio.on('connect')
 def on_connect():
-    emit('lock_sync', list(_locks.values()))
+    with _LOCKS_LOCK:
+        emit('lock_sync', list(_locks.values()))
     addr = request.remote_addr
     logging.info('[Socket] connect: %s', addr)
     if addr in _LOCAL_ADDRS:
@@ -373,25 +428,46 @@ def on_connect():
 
 @socketio.on('lock_project')
 def on_lock(data):
-    proj_id = data.get('projId')
-    if proj_id is not None:
-        _locks[proj_id] = data
-        emit('project_locked', data, broadcast=True)
+    if not isinstance(data, dict) or not isinstance(data.get('projId'), (int, float)):
+        return
+    # 클라이언트가 보낸 값 중 필요한 것만 쓰고, socketId는 서버가 직접 정한다.
+    lock = {
+        'projId': data['projId'],
+        'sessionId': str(data.get('sessionId', ''))[:64],
+        'userName': str(data.get('userName', '') or '이름 없는 사용자')[:20],
+        'socketId': request.sid,
+    }
+    with _LOCKS_LOCK:
+        held = _locks.get(lock['projId'])
+        if held and held['sessionId'] != lock['sessionId']:
+            emit('lock_denied', held)  # 먼저 잠근 사람 유지
+            return
+        _locks[lock['projId']] = lock
+    emit('project_locked', lock, broadcast=True)
 
 
 @socketio.on('unlock_project')
 def on_unlock(data):
+    if not isinstance(data, dict):
+        return
     proj_id = data.get('projId')
-    _locks.pop(proj_id, None)
-    emit('project_unlocked', data, broadcast=True)
+    with _LOCKS_LOCK:
+        held = _locks.get(proj_id)
+        # 잠근 본인(같은 탭 세션 또는 같은 연결)만 해제할 수 있다.
+        if not held or (held['sessionId'] != data.get('sessionId') and held['socketId'] != request.sid):
+            return
+        del _locks[proj_id]
+    emit('project_unlocked', {'projId': proj_id}, broadcast=True)
 
 
 @socketio.on('disconnect')
-def on_disconnect():
+def on_disconnect(*_args):
     sid = request.sid
-    to_remove = [pid for pid, info in _locks.items() if info.get('socketId') == sid]
+    with _LOCKS_LOCK:
+        to_remove = [pid for pid, info in _locks.items() if info.get('socketId') == sid]
+        for pid in to_remove:
+            del _locks[pid]
     for pid in to_remove:
-        del _locks[pid]
         socketio.emit('project_unlocked', {'projId': pid})
 
 
@@ -431,4 +507,5 @@ def static_files(path):
 
 
 if __name__ == '__main__':
-    socketio.run(app, debug=False, host='0.0.0.0', port=5002)
+    # ponytail: Werkzeug 내장 서버(스레드 방식) — 10명 내외 사내 사용 기준. 수십 명 이상이면 waitress 등으로 교체
+    socketio.run(app, debug=False, host='0.0.0.0', port=5002, allow_unsafe_werkzeug=True)

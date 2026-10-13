@@ -208,6 +208,11 @@ function switchView(view, isEdit = false) {
         if (!confirm('입력 중인 내용이 있습니다.\n대시보드로 이동하면 변경 사항이 사라집니다.\n계속하시겠습니까?')) return;
     }
     AppState.formDirty = false;
+    // 수정 화면을 저장/취소 없이 떠나도 잠금이 남지 않게 한다.
+    if (!isEdit && AppState.editingProjectId != null) {
+        if (typeof unlockProject === 'function') unlockProject(AppState.editingProjectId);
+        AppState.editingProjectId = null;
+    }
     if(view === 'dashboard') {
         AppState.currentScreen = 'dashboard';
         const dv = document.getElementById('dashboardView');
@@ -565,7 +570,17 @@ async function undoLast() {
     const entry = AppState.commandHistory.pop();
     if (!entry) { showMsg('되돌릴 작업이 없습니다.', 'warn'); return; }
     const prevProjects = AppState.projects;
-    AppState.projects = entry.snapshot;
+    // 마지막 저장자가 나인 프로젝트만 되돌린다 — 그 사이 다른 사용자가 수정한 건 덮어쓰지 않는다.
+    const restored = new Map(AppState.projects.map(p => [p.id, p]));
+    let skipped = 0;
+    _normalizeProjectList(entry.snapshot).forEach(s => {
+        const cur = restored.get(s.id);
+        if (cur && _canon(cur) === _canon(s)) return;
+        const mine = cur ? _myRevs.get(s.id) === cur.rev : _myRevs.get(s.id) === 'deleted';
+        if (mine) restored.set(s.id, s);
+        else skipped++;
+    });
+    AppState.projects = [...restored.values()];
     const saved = await saveToStorage([], '실행 취소');
     if (!saved) {
         AppState.projects = prevProjects;
@@ -574,7 +589,7 @@ async function undoLast() {
         return;
     }
     renderDashboard();
-    showMsg(`실행 취소: ${entry.label}`);
+    showMsg(`실행 취소: ${entry.label}${skipped ? ` (다른 사용자가 이후 수정한 ${skipped}건은 제외)` : ''}`);
 }
 
 // ── 폼 이탈 방지 (beforeunload) ───────────────────────
@@ -738,7 +753,9 @@ async function resetAllData() {
         const headers = AppState.dataVersion ? { 'If-Match': AppState.dataVersion } : {};
         const res = await fetch('/api/projects', { method: 'DELETE', headers });
         if (!res.ok) {
-            showMsg(`전체 삭제 실패 (${res.status})`, 'error');
+            let msg = `전체 삭제 실패 (${res.status})`;
+            try { msg = (await res.json())?.error || msg; } catch(e) {}
+            showMsg(msg, 'error');
             return;
         }
         AppState.dataVersion = res.headers.get('ETag') || AppState.dataVersion;
