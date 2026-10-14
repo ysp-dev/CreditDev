@@ -215,7 +215,6 @@ window.onload = () => {
     initData();
     initTagInput();
     _startPeriodicRefresh();
-    _startWakeLock();
     if (typeof _initSocket === 'function') _initSocket();
 
     // gantt-content 너비 변경 시에만 폰트 재계산 (window resize는 모바일 스크롤에도 발화)
